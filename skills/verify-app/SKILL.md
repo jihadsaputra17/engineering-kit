@@ -17,9 +17,10 @@ Prove that changes work before declaring a task complete.
    ```bash
    node .agents/plugins/engineering-kit/skills/verify-app/scripts/verify.mjs
    ```
-   *(If this skill is loaded from your global Antigravity account in another repository without `.agents/plugins/engineering-kit/`, fetch `scripts/verify.mjs` from this skill's bundled resources and run it with `node` against the target repo root.)*
+   *(Pass `--strict` to fail on warnings too, or `--run-scripts` to execute Node/TypeScript `package.json` scripts. If loaded globally in another repo without `.agents/plugins/engineering-kit/`, fetch `scripts/verify.mjs` from this skill's bundled resources and run it with `node` against the target repo root.)*
 
-2. **Interpret stack-specific checks:**
+2. **Interpret stack-specific & anti-slop checks:**
+   * **Anti-slop hygiene (all stacks):** Flags leftover `debugger` statements (fail), silent empty `catch {}` blocks, leftover `console.log()` calls in app code, unfinished `TODO`/`FIXME`/stub markers, and TypeScript `any` escapes.
    * **Google Apps Script (`appsscript.json` / `.clasp.json`):**
      * Confirms all `.js`/`.gs` backend files pass `node --check`.
      * Extracts and syntax-checks every inline `<script>` block inside `.html` files with exact HTML line numbers.

@@ -5,7 +5,7 @@
  * and runs fast local static & contract checks.
  *
  * Usage:
- *   node verify.mjs [repo-root] [--run-scripts]
+ *   node verify.mjs [repo-root] [--run-scripts] [--strict]
  */
 
 import fs from 'node:fs';
@@ -15,6 +15,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 
 const args = process.argv.slice(2);
 const runPkgScripts = args.includes('--run-scripts');
+const strictMode = args.includes('--strict');
 const targetArg = args.find((a) => !a.startsWith('-'));
 const rootDir = path.resolve(targetArg || process.cwd());
 
@@ -508,6 +509,152 @@ function checkStaticWebStack(files) {
   }
 }
 
+function stripCommentsPreserveLines(code) {
+  let out = '';
+  let i = 0;
+  while (i < code.length) {
+    const ch = code[i];
+    const next = code[i + 1];
+    // Preserve strings so // or /* inside strings are not stripped
+    if (ch === "'" || ch === '"' || ch === '`') {
+      const quote = ch;
+      out += ch;
+      i++;
+      while (i < code.length) {
+        if (code[i] === '\\' && i + 1 < code.length) {
+          out += code[i] + code[i + 1];
+          i += 2;
+          continue;
+        }
+        out += code[i];
+        if (code[i] === quote) {
+          i++;
+          break;
+        }
+        i++;
+      }
+      continue;
+    }
+    if (ch === '/' && next === '/') {
+      while (i < code.length && code[i] !== '\n') i++;
+      continue;
+    }
+    if (ch === '/' && next === '*') {
+      i += 2;
+      while (i < code.length && !(code[i] === '*' && code[i + 1] === '/')) {
+        if (code[i] === '\n') out += '\n';
+        i++;
+      }
+      i += 2;
+      continue;
+    }
+    out += ch;
+    i++;
+  }
+  return out;
+}
+
+function formatHits(hits, max = 5) {
+  if (hits.length <= max) return hits.join(', ');
+  return `${hits.slice(0, max).join(', ')} (+${hits.length - max} more)`;
+}
+
+function checkAntiSlop(files) {
+  const codeExts = new Set(['.js', '.gs', '.mjs', '.cjs', '.ts', '.tsx', '.jsx']);
+  const tsExts = new Set(['.ts', '.tsx']);
+  const debuggerHits = [];
+  const emptyCatchHits = [];
+  const consoleLogHits = [];
+  const placeholderHits = [];
+  const tsAnyHits = [];
+
+  const scanChunk = (rawCode, fileLabel, lineOffset, { isTs, isCli }) => {
+    const noComments = stripCommentsPreserveLines(rawCode);
+    const rawLines = rawCode.split('\n');
+    const codeLines = noComments.split('\n');
+
+    // Empty catch blocks (check rawCode so `catch (e) { // intentional }` is allowed)
+    const emptyCatchRe = /\bcatch\s*(?:\([^)]*\))?\s*\{\s*\}/g;
+    let m;
+    while ((m = emptyCatchRe.exec(rawCode)) !== null) {
+      const line = lineOffset + rawCode.slice(0, m.index).split('\n').length - 1;
+      emptyCatchHits.push(`${fileLabel}:${line}`);
+    }
+
+    for (let idx = 0; idx < codeLines.length; idx++) {
+      const lineNum = lineOffset + idx;
+      const codeLine = codeLines[idx];
+      const rawLine = rawLines[idx] || '';
+
+      if (/^\s*debugger\s*;?\s*$/.test(codeLine) || /[;{}]\s*debugger\s*;?/.test(codeLine)) {
+        debuggerHits.push(`${fileLabel}:${lineNum}`);
+      }
+      if (!isCli && /\bconsole\.log\s*\(/.test(codeLine)) {
+        consoleLogHits.push(`${fileLabel}:${lineNum}`);
+      }
+      if (/\/\/\s*(?:TODO|FIXME|XXX)\b|\/\*\s*(?:TODO|FIXME|XXX)\b|throw\s+new\s+Error\s*\(\s*['"]Not implemented/i.test(rawLine)) {
+        placeholderHits.push(`${fileLabel}:${lineNum}`);
+      }
+      if (isTs && (/(?::\s*any\b|\bas\s+any\b|<any>)/.test(codeLine))) {
+        tsAnyHits.push(`${fileLabel}:${lineNum}`);
+      }
+    }
+  };
+
+  let scannedCount = 0;
+  for (const file of files) {
+    const ext = path.extname(file).toLowerCase();
+    const relPath = rel(file);
+    if (codeExts.has(ext)) {
+      const content = fs.readFileSync(file, 'utf8');
+      const isCli =
+        content.startsWith('#!') ||
+        /(^|\/)(scripts|bin)\//.test(relPath.replaceAll('\\', '/'));
+      scanChunk(content, relPath, 1, { isTs: tsExts.has(ext), isCli });
+      scannedCount++;
+    } else if (ext === '.html') {
+      const content = fs.readFileSync(file, 'utf8');
+      const scripts = extractInlineScripts(content);
+      for (const script of scripts) {
+        scanChunk(script.body, relPath, script.bodyStartLine, { isTs: false, isCli: false });
+        scannedCount++;
+      }
+    }
+  }
+
+  if (scannedCount === 0) return;
+
+  if (debuggerHits.length > 0) {
+    fail('slop-debugger', `Leftover debugger statement(s): ${formatHits(debuggerHits)}`);
+  } else {
+    pass('slop-debugger', 'No debugger statements found');
+  }
+
+  if (emptyCatchHits.length > 0) {
+    warn('slop-empty-catch', `Silent empty catch block(s) (handle or add a comment explaining why): ${formatHits(emptyCatchHits)}`);
+  } else {
+    pass('slop-empty-catch', 'No silent empty catch blocks found');
+  }
+
+  if (consoleLogHits.length > 0) {
+    warn('slop-console-log', `Leftover console.log() call(s): ${formatHits(consoleLogHits)}`);
+  } else {
+    pass('slop-console-log', 'No leftover console.log() calls in app code');
+  }
+
+  if (placeholderHits.length > 0) {
+    warn('slop-placeholders', `Unfinished TODO/FIXME/stub marker(s): ${formatHits(placeholderHits)}`);
+  } else {
+    pass('slop-placeholders', 'No TODO/FIXME/stub markers found');
+  }
+
+  if (tsAnyHits.length > 0) {
+    warn('slop-ts-any', `TypeScript 'any' escape(s): ${formatHits(tsAnyHits)}`);
+  } else if (files.some((f) => tsExts.has(path.extname(f).toLowerCase()))) {
+    pass('slop-ts-any', "No TypeScript 'any' escapes found");
+  }
+}
+
 // --- Main ---
 const files = walkFiles(rootDir);
 const isGas =
@@ -531,6 +678,7 @@ checkJsonFiles(files);
 if (isGas) checkGasStack(files);
 if (isNode) checkNodeStack();
 if (!isGas && !isNode && hasHtml) checkStaticWebStack(files);
+checkAntiSlop(files);
 
 for (const r of results) {
   console.log(`[${r.status}] ${r.check}: ${r.detail}`);
@@ -545,4 +693,8 @@ const counts = results.reduce(
 );
 
 console.log(`\nSummary: ${counts.PASS} passed, ${counts.WARN} warning(s), ${counts.FAIL} failed.`);
-process.exit(hasFailures ? 1 : 0);
+const failedStrict = strictMode && counts.WARN > 0;
+if (failedStrict) {
+  console.log('Strict mode enabled: failing due to warnings.');
+}
+process.exit(hasFailures || failedStrict ? 1 : 0);

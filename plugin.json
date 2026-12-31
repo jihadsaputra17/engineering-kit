@@ -1,8 +1,8 @@
 {
   "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
   "name": "engineering-kit",
-  "version": "1.0.0",
-  "description": "Portable engineering discipline, stack-aware verification (Google Apps Script, TypeScript/Node, Static Web), code review, and release safety checks for Antigravity.",
+  "version": "1.1.0",
+  "description": "Portable engineering discipline, stack-aware verification & anti-slop checks (Google Apps Script, TypeScript/Node, Static Web), code review, unslop cleanup, and release safety for Antigravity.",
   "author": {
     "name": "jihadsaputra17",
     "url": "https://github.com/jihadsaputra17"
@@ -14,6 +14,7 @@
     "antigravity",
     "engineering",
     "code-review",
+    "unslop",
     "verification",
     "google-apps-script",
     "typescript",

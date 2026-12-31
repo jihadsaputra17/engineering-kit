@@ -5,10 +5,12 @@ A lightweight, portable Antigravity plugin providing stack-aware engineering dis
 ## What's Included
 
 * **`rules/AGENTS.md`** — Portable core engineering principles (smallest clean diff, root-cause fixes, verify before done, safe deploy discipline).
-* **`skills/verify-app/`** — Auto-detecting static & contract verification (`scripts/verify.mjs` uses zero external dependencies):
+* **`skills/verify-app/`** — Auto-detecting static, contract, and anti-slop verification (`scripts/verify.mjs` uses zero external dependencies):
+  * **Anti-slop hygiene (all stacks):** Flags leftover `debugger` statements, silent empty `catch {}` blocks, leftover `console.log()` calls in app code, unfinished `TODO`/`FIXME`/stub markers, and TypeScript `any` escapes.
   * **Google Apps Script:** `node --check` on `.js`/`.gs`, inline `<script>` syntax check in `.html` (with GAS scriptlet sanitization and exact line numbers), and `google.script.run.*` → backend function binding verification.
   * **Node / TypeScript:** JSON validation + detects/runs `typecheck`, `lint`, `test`, `build`.
   * **Static Web:** JS & inline `<script>` syntax checks + relative `src`/`href` asset check.
+* **`skills/unslop/`** — Pre-PR diff cleanup pass to strip narrating comments, single-use wrappers, dead code, and AI writing tells without altering behavior.
 * **`skills/code-review/`** — Stack-aware pre-merge bug, security, and unslop review.
 * **`skills/release-check/`** — Pre-deploy branch, secret, ignore-file, and changelog hygiene check.
 
@@ -30,9 +32,9 @@ Copy this repository into `.agents/plugins/engineering-kit/` inside any project,
 ```bash
 node .agents/plugins/engineering-kit/skills/verify-app/scripts/verify.mjs
 ```
-For Node/TypeScript projects, pass `--run-scripts` to execute detected `package.json` checks:
+Fail on warnings too (`--strict`), or run detected `package.json` scripts (`--run-scripts`):
 ```bash
-node .agents/plugins/engineering-kit/skills/verify-app/scripts/verify.mjs --run-scripts
+node .agents/plugins/engineering-kit/skills/verify-app/scripts/verify.mjs --strict --run-scripts
 ```
 
 ## License
